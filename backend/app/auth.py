@@ -193,7 +193,8 @@ class AuthManager:
                 uid_for_username(username),
             )
             self.pin_server(server)
-            self.login(username, final_password)
+            if not self.is_cert_expired(username):
+                self.login(username, final_password)
             self.reset_failed_logins(username)
             self._enrollment_profiles[username] = {
                 "callsign": "",
@@ -267,19 +268,26 @@ class AuthManager:
         uid = account.uid if account and account.uid else uid_for_username(username)
         self._activate(username, uid)
 
-    def login(self, username: str, password: str) -> bool:
+    def login(self, username: str, password: str, *, activate: bool = True) -> bool:
         """Authenticate against the registry.
 
-        On success a RAM-only UserSession (decrypted key) is created and the
-        user is activated on the single connection.
+        On success a RAM-only UserSession (decrypted key) is created. The user
+        is activated on the single connection unless ``activate`` is false;
+        renewal-only logins with an expired certificate must not activate the
+        TAK user.
         """
         session = self.registry.verify_credentials(username, password)
         if not session:
             return False
         self._sessions[username] = session
-        account = self.registry.get_account(username)
-        uid = account.uid if account and account.uid else uid_for_username(username)
-        self._activate(username, uid)
+        if activate:
+            account = self.registry.get_account(username)
+            uid = (
+                account.uid
+                if account and account.uid
+                else uid_for_username(username)
+            )
+            self._activate(username, uid)
         return True
 
     def drop_session(self, username: str) -> None:
@@ -383,6 +391,11 @@ class AuthManager:
         except Exception as e:
             logger.error("Failed to read cert info: %s", e)
             return None
+
+    def is_cert_expired(self, username: str | None = None) -> bool:
+        """True when the user's stored certificate exists and has expired."""
+        info = self.get_cert_info(username)
+        return bool(info and info.get("status") == "expired")
 
     def get_private_key(self, username: str | None = None) -> bytes | None:
         """Decrypt the user's private key into RAM using their RAM-only key."""

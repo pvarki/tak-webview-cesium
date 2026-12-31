@@ -156,6 +156,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
         "userServer": user_server,
         "pinnedServer": auth_manager.get_pinned_server(),
         "forceServer": settings.force_server,
+        "renewalRequired": bool(request.session.get("renewal")),
     }
 
 
@@ -214,13 +215,25 @@ async def auth_upload_p12(
             status_code=401, detail="P12 import failed. Check password and file."
         )
 
-    # Automatically authenticate after upload
+    # Automatically authenticate after upload. An uploaded certificate that is
+    # itself expired only gets a renewal-only session.
+    expired = auth_manager.is_cert_expired(username)
+    old_sid = request.session.get("sid")
+    if old_sid:
+        tracker.unregister(old_sid)
     request.session["authenticated"] = True
     request.session["username"] = username
     request.session["sid"] = secrets.token_hex(16)
+    request.session["renewal"] = expired
     tracker.register(request.session["sid"], username)
     auth_manager.reset_failed_logins(username)
     reset_messaging_config(username)
+    if expired:
+        return {
+            "status": "success",
+            "username": username,
+            "renewalRequired": True,
+        }
     return {"status": "success", "username": username}
 
 
@@ -229,29 +242,38 @@ async def auth_login(req: LoginRequest, request: Request) -> dict[str, Any]:
     if not auth_manager.is_enrolled():
         raise HTTPException(status_code=400, detail="Not enrolled")
 
-    # Check expiry
-    cert_info = auth_manager.get_cert_info(req.username)
-    if cert_info and cert_info.get("status") == "expired":
-        auth_manager.wipe_user(req.username)
-        raise HTTPException(status_code=401, detail="Certificate expired")
+    # Verify the local password first. An expired certificate must not wipe
+    # the account: it gets a renewal-only session so the user can upload a
+    # replacement certificate, without activating a TAK client.
+    if not auth_manager.login(req.username, req.password, activate=False):
+        attempts = auth_manager.record_failed_login(req.username)
+        if attempts >= 3:
+            auth_manager.wipe_user(req.username)
+            request.session.clear()
+            detail = "Max attempts reached. Enrollment wiped."
+            raise HTTPException(status_code=401, detail=detail)
+        raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    if auth_manager.login(req.username, req.password):
-        request.session["authenticated"] = True
-        request.session["username"] = req.username
-        request.session["sid"] = secrets.token_hex(16)
-        tracker.register(request.session["sid"], req.username)
-        auth_manager.reset_failed_logins(req.username)
-        # TAK client will start when messaging config is saved
-        return {"status": "success", "username": req.username}
-
-    attempts = auth_manager.record_failed_login(req.username)
-    if attempts >= 3:
-        auth_manager.wipe_user(req.username)
-        request.session.clear()
-        detail = "Max attempts reached. Enrollment wiped."
-        raise HTTPException(status_code=401, detail=detail)
-
-    raise HTTPException(status_code=401, detail="Invalid credentials")
+    expired = auth_manager.is_cert_expired(req.username)
+    if not expired:
+        auth_manager.activate_user(req.username)
+    old_sid = request.session.get("sid")
+    if old_sid:
+        tracker.unregister(old_sid)
+    request.session["authenticated"] = True
+    request.session["username"] = req.username
+    request.session["sid"] = secrets.token_hex(16)
+    request.session["renewal"] = expired
+    tracker.register(request.session["sid"], req.username)
+    auth_manager.reset_failed_logins(req.username)
+    # TAK client will start when messaging config is saved
+    if expired:
+        return {
+            "status": "success",
+            "username": req.username,
+            "renewalRequired": True,
+        }
+    return {"status": "success", "username": req.username}
 
 
 @app.post("/api/auth/logout")
@@ -393,6 +415,15 @@ def _user_identity(username: str, cfg: dict[str, str]) -> Identity:
     )
 
 
+def _reject_expired_renewal(request: Request) -> None:
+    """Block non-renewal endpoints for a renewal-only session."""
+    if request.session.get("renewal"):
+        raise HTTPException(
+            status_code=403,
+            detail="Certificate expired. Upload a replacement certificate to renew.",
+        )
+
+
 async def _start_user_client(username: str) -> None:
     """Ensure the user's own TAK client is running with their saved config.
 
@@ -401,6 +432,11 @@ async def _start_user_client(username: str) -> None:
     server and can see each other. The client only starts once the user
     confirmed callsign+color+role in the config overlay.
     """
+    if auth_manager.is_cert_expired(username):
+        logger.info(
+            "TAK client for %s not started: certificate expired", username
+        )
+        return
     cfg = _effective_cfg(username)
     if (
         not cfg
@@ -423,9 +459,15 @@ async def _start_user_client(username: str) -> None:
 
 @app.post("/api/messaging/config")
 async def set_messaging_config(req: dict[str, str], request: Request) -> dict[str, Any]:
+    _reject_expired_renewal(request)
     username = tracker.username_for(request.session.get("sid"))
     if not username:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    if auth_manager.is_cert_expired(username):
+        raise HTTPException(
+            status_code=403,
+            detail="Certificate expired. Upload a replacement certificate to renew.",
+        )
 
     callsign = req.get("callsign", "") or ""
     color = req.get("color", "") or ""
@@ -465,6 +507,7 @@ async def set_messaging_config(req: dict[str, str], request: Request) -> dict[st
 
 @app.get("/api/messaging/config")
 async def get_messaging_config(request: Request) -> dict[str, Any]:
+    _reject_expired_renewal(request)
     username = tracker.username_for(request.session.get("sid"))
     if not username:
         return {}
@@ -490,6 +533,7 @@ async def set_messaging_location(
     connection - the live identity is refreshed in place so the next SA
     position report carries the new coordinates.
     """
+    _reject_expired_renewal(request)
     username = tracker.username_for(request.session.get("sid"))
     if not username:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -527,6 +571,7 @@ async def set_messaging_location(
 @app.get("/api/channels")
 async def list_channels(request: Request) -> dict[str, Any]:
     """Available TAK server channels with the user's subscription state."""
+    _reject_expired_renewal(request)
     username = tracker.username_for(request.session.get("sid"))
     if not username:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -542,6 +587,7 @@ async def list_channels(request: Request) -> dict[str, Any]:
 @app.put("/api/channels")
 async def update_channels(req: dict[str, Any], request: Request) -> dict[str, Any]:
     """Set the user's subscribed channels (each checkbox covers IN and OUT)."""
+    _reject_expired_renewal(request)
     username = tracker.username_for(request.session.get("sid"))
     if not username:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -586,6 +632,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     if not username:
         await websocket.accept()
         await websocket.close(code=4001)
+        return
+    if session.get("renewal") or auth_manager.is_cert_expired(username):
+        await websocket.accept()
+        await websocket.close(code=4003)
         return
     tracker.ws_opened(sid)
     try:

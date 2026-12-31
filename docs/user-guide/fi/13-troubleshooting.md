@@ -34,8 +34,9 @@ Vastauksen puute ei vielä tarkoita epäonnistumista.
 - Kolmen epäonnistuneen yrityksen jälkeen laite pyyhkii tilin tallennetut
   tunnukset turvallisuussyistä. Liity tai tuo sertifikaatti uudelleen
   (luku 2).
-- "Certificate expired": sertifikaattisi on vanhentunut — hanki uusi ja
-  liity/tuo uudelleen.
+- "Certificate expired": sertifikaattisi on vanhentunut — hanki uusi,
+  kirjaudu paikallisella salasanalla ja lataa uusi `.p12`-sertifikaatti
+  uudistusnäkymässä.
 
 ## Sertifikaatin lataus epäonnistuu
 

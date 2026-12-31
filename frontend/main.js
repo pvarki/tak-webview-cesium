@@ -313,12 +313,30 @@ export async function checkAuth() {
       serverInfo.classList.add("hidden");
     }
 
-    if (status.authenticated) {
+    if (status.authenticated && !status.renewalRequired) {
       overlay.classList.add("hidden");
       statusBar.classList.remove("hidden");
       updateStatus(status);
       setupAuthEvents();
       return true;
+    }
+
+    if (status.authenticated && status.renewalRequired) {
+      // Expired certificate: the session is limited to certificate renewal.
+      [loginForm, enrollmentForm, uploadForm, choiceForm].forEach((f) => {
+        if (f) f.classList.add("hidden");
+      });
+      uploadForm.classList.remove("hidden");
+      const message = document.getElementById("authMessage");
+      if (message) {
+        message.innerText =
+          "Your certificate has expired. Upload a replacement .p12 certificate to renew.";
+        message.classList.remove("hidden");
+        message.style.color = "";
+      }
+      statusBar.classList.add("hidden");
+      setupAuthEvents();
+      return false;
     }
 
     // Multiuser: when not authenticated, always show the choice screen.

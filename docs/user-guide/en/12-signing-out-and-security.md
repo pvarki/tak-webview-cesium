@@ -44,8 +44,10 @@ is deliberate — contact your administrator to re-enroll if it happens.
 Your certificate has an expiry date; the status bar shows it color-coded
 (green → orange → red). When it has expired:
 
-- Login is refused and the stored record is wiped automatically.
-- You must enroll or import again once you hold a valid certificate.
+- You can sign in with your local password to open the renewal flow; the
+  stored account and certificate are not wiped.
+- While the certificate is expired, the TAK client does not start.
+- Upload a valid replacement `.p12` certificate to restore normal operation.
 
 Watch for the status turning orange/red — renew through your certificate
 office in time.

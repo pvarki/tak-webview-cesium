@@ -35,8 +35,9 @@ response yet does not mean failure.
 - After three failed attempts, the device wipes that account's stored
   credentials for security. Enroll or import the certificate again
   (Chapter 2).
-- "Certificate expired": your certificate has run out — get a new one and
-  enroll/upload again.
+- "Certificate expired": your certificate has run out — get a new one, sign
+  in with your local password, and upload the replacement `.p12` certificate
+  in the renewal flow.
 
 ## Certificate upload fails
 
