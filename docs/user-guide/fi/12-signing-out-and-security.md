@@ -46,9 +46,11 @@ varten, jos näin käy.
 Sertifikaattisi vanhenee jonain päivänä; tilapalkki näyttää päivän
 värikoodattuna (vihreä → oranssi → punainen). Kun se on vanhentunut:
 
-- Kirjautuminen hylätään, ja tallennettu tieto pyyhkiytyy automaattisesti.
-- Sinun on liityttävä tai tuotava uudelleen, kun sinulla on voimassa
-  oleva sertifikaatti.
+- Voit kirjautua paikallisella salasanalla uudistusnäkymään; tallennettua
+  tiliä tai sertifikaattia ei pyyhitä.
+- Vanhentuneella sertifikaatilla TAK-asiakasohjelma ei käynnisty.
+- Lataa uusi voimassa oleva `.p12`-sertifikaatti palauttaaksesi normaalin
+  toiminnan.
 
 Seuraa tilapalkkia — uudista sertifikaattisi hyvissä ajoin
 sertifikaattiviranomaisesi kautta.
